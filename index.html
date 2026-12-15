@@ -1167,7 +1167,7 @@ function onMotion(e){
   if(LIVE.moving&&quiet>6){ LIVE.moving=false; onStop(); }
 }
 function board_live(c){ LIVE.servei=c.s; LIVE.phase='riding'; if(J) band(`On board · ${TRACK[curLine].name} → ${J.term}`,{t:'Not this train',f:notThisTrain},8000); poll(); }
-function onStart(){ if(!LIVE.on||LIVE.phase!=='waiting'||!LIVE.cand) return; const now=realNow(), c=LIVE.cand;
+function onStart(){ if(!LIVE.on||LIVE.gate||LIVE.phase!=='waiting'||!LIVE.cand) return; const now=realNow(), c=LIVE.cand;
   if(now>c.t-20&&now<c.t+150){ if(ride&&ride.state==='waiting'){ const k=k0(ride.trip,ride.from); align(ride.trip.pts[k][1],now); } board_live(c); } }
 function onStop(){ if(!LIVE.on||LIVE.phase!=='riding'||!J) return; const now=realNow();
   let best=null; for(const s of J.stops){ const d=Math.abs(s.t-simT); if(d<90&&(!best||d<best.d)) best={s,d}; } if(best) align(best.s.t,now); }
@@ -1192,7 +1192,7 @@ LIVE.tick=(dt)=>{
   if(Math.abs(d)>120) simT=((target%DAY)+DAY)%DAY; else simT+=d*Math.min(1,dt*.5);
   if(!ride) return;
   // senza sensori: si considera a bordo 30 s dopo l'arrivo del treno vero
-  if(LIVE.phase==='waiting'&&LIVE.cand&&LIVE.motion!=='Allowed'&&realNow()>LIVE.cand.t+30) board_live(LIVE.cand);
+  if(LIVE.phase==='waiting'&&LIVE.cand&&!LIVE.gate&&LIVE.motion!=='Allowed'&&realNow()>LIVE.cand.t+30) board_live(LIVE.cand);
   // con i sensori: se il treno è partito senza di te, aspetta il prossimo
   if(LIVE.phase==='waiting'&&LIVE.cand&&LIVE.motion==='Allowed'&&realNow()>LIVE.cand.t+150){ LIVE.skip[LIVE.cand.s]=1; LIVE.cand=null; poll(); }
   // al capolinea l'app riparte nell'altra direzione: il live la segue
@@ -1206,7 +1206,7 @@ FLOW.perm=()=>msgPage(`<div class="rule t80">Before you go</div>${gap(30)}
     ${item('allow','Allow')}${item('choose','Not now','',false)}`);
 FLOW.allow=async()=>{ await askMotion(); FLOW.locating(); };
 FLOW.resume=()=>msgPage(`<div class="rule t80">Find your station</div>${gap(78)}${item('allow','Locate me')}${item('choose','Choose from the list','',false)}`);
-FLOW.locating=()=>{ msgPage(`<div class="rule t80">Locating…</div>`); locate().then(c=>{ if(!$('msg').classList.contains('open')) return; if(!c) return FLOW.nogeo(); const nn=nearest(c); if(!nn.length) return FLOW.choose(); nn[0][1]>1500?FLOW.far(nn):FLOW.near(nn); }); };
+FLOW.locating=()=>{ msgPage(`<div class="rule t80">Locating…</div>`); locate().then(c=>{ if(!$('msg').classList.contains('open')) return; if(!c) return FLOW.nogeo(); const nn=nearest(c); if(!nn.length) return FLOW.choose(); LIVE.nn=nn; nn[0][1]>1500?FLOW.far(nn):FLOW.near(nn); }); };
 FLOW.geooff=()=>msgPage(`<div class="rule t80">Location is off</div>${gap(30)}<div class="body">The phone is not letting the app see where you are. It only needs this to find the station you walk into.</div>${gap(40)}
     ${para('1 · Settings','Privacy & Security › Location Services: on.')}${gap(30)}
     ${para('2 · Safari Websites','In the same list: While Using the App, with Precise Location on.')}${gap(30)}
@@ -1214,11 +1214,24 @@ FLOW.geooff=()=>msgPage(`<div class="rule t80">Location is off</div>${gap(30)}<d
     ${item('locating','Try again')}${item('choose','Choose from the list','',false)}`);
 (function(){ try{ navigator.permissions.query({name:'geolocation'}).then(s=>{ const set=()=>{ if(s.state==='granted') LIVE.geo='Allowed'; else if(s.state==='denied') LIVE.geo='Not allowed'; }; set(); s.onchange=set; }).catch(()=>{}); }catch(e){} })();
 FLOW.nogeo=()=>LIVE.geo==='Not allowed'?FLOW.geooff():msgPage(`<div class="rule t80">No position</div>${gap(30)}<div class="body">${LIVE.geo==='Not allowed'?'Location is not allowed. You can allow it in the phone settings, or choose your station.':'The phone could not find its position. Try near the station entrance, or choose your station.'}</div>${gap(60)}${item('locating','Try again')}${item('choose','Choose from the list','',false)}`);
-FLOW.near=(nn)=>msgPage(`<div class="rule t80">You are at</div>${gap(78)}${item('train',label(nn[0][0]),nn[0][0])}${item('train',label(nn[1][0]),nn[1][0],false)}${item('choose','Another station','',false)}${note(label(nn[0][0])+' · '+metres(nn[0][1])+' · '+label(nn[1][0])+' · '+metres(nn[1][1]))}`);
+FLOW.near=(nn)=>msgPage(`<div class="rule t80">${nn[0][1]<=ENTER_M?'You are at':'Nearest station'}</div>${gap(78)}${item('train',label(nn[0][0]),nn[0][0])}${item('train',label(nn[1][0]),nn[1][0],false)}${item('choose','Another station','',false)}${note(label(nn[0][0])+' · '+metres(nn[0][1])+' · '+label(nn[1][0])+' · '+metres(nn[1][1]))}`);
 FLOW.far=(nn)=>msgPage(`<div class="rule t80">You are not in the metro</div>${gap(30)}<div class="body">The nearest station is ${label(nn[0][0])}, ${metres(nn[0][1])} away. The music plays only on the train.</div>${gap(60)}${item('train',label(nn[0][0]),nn[0][0])}${item('choose','Another station','',false)}`);
 const _go=FLOW.go;
 FLOW.go=(v)=>{ const [li,si,dir]=v.split(',').map(Number); ONB=true; try{ localStorage.setItem('utf_bcn_onboarded','1'); }catch(e){}
-  if(!board(li,si,dir)) return FLOW.closed(si); show('home'); afterMove(); LIVE.start(li,si,dir); };
+  if(!board(li,si,dir)) return FLOW.closed(si); show('home'); afterMove(); LIVE.start(li,si,dir); setGate(si); };
+// soglia d'ingresso: oltre questa distanza dall'ingresso più vicino la stazione è agganciata ma la musica resta spenta
+const ENTER_M=150; LIVE.gate=false; LIVE.nn=null; LIVE.gateD=0; let gateW=null;
+function distTo(si,c){ const R=6371000,r=Math.PI/180, g=GEO[stations[si].id]; if(!g) return Infinity;
+  return Math.min(...g.p.map(p=>{ const dl=(p[0]-c.latitude)*r, dn=(p[1]-c.longitude)*r; const x=Math.sin(dl/2)**2+Math.cos(c.latitude*r)*Math.cos(p[0]*r)*Math.sin(dn/2)**2; return 2*R*Math.asin(Math.sqrt(x)); })); }
+function gateBand(){ if(!LIVE.gate) return; band(`Near ${label(LIVE.si)} · ${metres(LIVE.gateD)} · the music starts in the station`,{t:'I’m in',f:()=>{ ungate(); startAudio(); }}); }
+function ungate(auto){ if(!LIVE.gate) return; LIVE.gate=false; $('play').classList.remove('off'); if(gateW!==null){ navigator.geolocation.clearWatch(gateW); gateW=null; }
+  if(auto) band(`In ${label(LIVE.si)}`,{t:'Play',f:()=>{ hideBand(); startAudio(); }}); else hideBand(); }
+function setGate(si){ const hit=LIVE.nn&&LIVE.nn.find(x=>x[0]===si); LIVE.nn=null; if(!hit||hit[1]<=ENTER_M) return;
+  LIVE.gate=true; LIVE.gateD=hit[1]; $('play').classList.add('off'); if(playing) setPlaying(false); gateBand();
+  try{ gateW=navigator.geolocation.watchPosition(p=>{ if(!LIVE.gate) return; LIVE.gateD=distTo(LIVE.si,p.coords); if(LIVE.gateD<=ENTER_M) ungate(true); else gateBand(); },()=>{},{enableHighAccuracy:true,maximumAge:10000}); }catch(e){} }
+{ const _pc=$('play').onclick; $('play').onclick=()=>{ if(LIVE.gate) return gateBand(); _pc(); }; }
+{ const _ch=FLOW.choose; FLOW.choose=(...a)=>{ LIVE.nn=null; return _ch(...a); }; }
+{ const _bl=board_live; board_live=(c)=>{ if(LIVE.gate) ungate(); _bl(c); }; }
 window.LIVE=LIVE;
 
 // ===================== AVVIO =====================
